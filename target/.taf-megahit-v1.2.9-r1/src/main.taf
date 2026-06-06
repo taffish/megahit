@@ -1,0 +1,2 @@
+<taf-app:container:ghcr.io/taffish/megahit:1.2.9-r1>
+megahit ::*ARGV*::

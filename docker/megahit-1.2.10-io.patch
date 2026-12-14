@@ -1,0 +1,66 @@
+--- a/src/megahit
++++ b/src/megahit
+@@ -434,3 +434,11 @@
+
++# TAFFISH (2026-12-14): only remove output created by this self-test.
+ def setup_output_dir():
++    if opt.test_mode and opt.continue_mode:
++        raise Usage('--test cannot be combined with --continue')
++    if opt.test_mode and opt.out_dir:
++        try:
++            os.mkdir(opt.out_dir)
++        except FileExistsError:
++            raise Usage('--test requires a new output directory: ' + opt.out_dir)
+     if not opt.out_dir:
+@@ -450,2 +458,4 @@
+         opt.load_for_continue()
++        if opt.test_mode:
++            raise Usage('Cannot resume a self-test directory')
+         check_point.load_for_continue()
+@@ -465,2 +475,4 @@
+     mkdir_if_not_exists(opt.contig_dir)
++    if opt.test_mode:
++        return os.lstat(opt.out_dir)
+
+@@ -928,10 +940,23 @@
+
+-    with open(final_contig_name, 'w') as final_contigs:
+-        merge_cmd = 'cat ' + opt.contig_dir + '/*.final.contigs.fa ' + \
+-                    contig_prefix(final_k) + '.contigs.fa | ' + \
+-                    opt.megahit_core + ' filterbylen ' + str(opt.min_contig_len)
+-        p = subprocess.Popen(merge_cmd, shell=True, stdout=final_contigs, stderr=subprocess.PIPE)
+-        _, log = p.communicate()
+-        logger.info(log.rstrip().decode('utf-8'))
+-        ret_code = p.wait()
++    # TAFFISH (2026-12-14): pass literal paths in shell-glob order. Check
++    # both processes and stream the result through a checked file writer.
++    parts = sorted(os.path.join(opt.contig_dir, name)
++                   for name in os.listdir(opt.contig_dir)
++                   if not name.startswith('.') and name.endswith('.final.contigs.fa'))
++    if not parts:
++        raise Usage('Missing merge inputs in ' + opt.contig_dir)
++    parts.append(contig_prefix(final_k) + '.contigs.fa')
++    command = [opt.megahit_core, 'filterbylen', str(opt.min_contig_len)]
++    try:
++        with open(final_contig_name, 'wb') as output, tempfile.TemporaryFile() as log:
++            with subprocess.Popen(['cat', '--'] + parts, stdout=subprocess.PIPE, stderr=log) as reader:
++                with subprocess.Popen(command, stdin=reader.stdout, stdout=subprocess.PIPE, stderr=log) as p:
++                    reader.stdout.close()
++                    shutil.copyfileobj(p.stdout, output)
++            log.seek(0)
++            logger.info(log.read().rstrip().decode('utf-8', errors='replace'))
++            ret_code = p.returncode or reader.returncode
++    except OSError as error:
++        logger.error('Merge I/O failed: %s', error)
++        exit(1)
+
+@@ -981,3 +1006,3 @@
+         parse_option(argv[1:])
+-        setup_output_dir()
++        test_output = setup_output_dir()
+         setup_logger()
+@@ -1025,2 +1050,4 @@
+
++        if test_output is not None and not os.path.samestat(test_output, os.lstat(opt.out_dir)):
++            raise Usage('Self-test directory changed; refusing cleanup')
+         if not opt.keep_tmp_files and os.path.exists(opt.temp_dir):

@@ -1,198 +1,163 @@
-# taf-megahit
+# MEGAHIT
 
-TAFFISH wrapper for [MEGAHIT](https://github.com/voutcn/megahit), an
-ultra-fast and memory-efficient NGS assembler optimized for large and complex
-metagenomes. It can also be used for generic short-read single-genome and
-single-cell assembly use cases supported by upstream MEGAHIT.
+`taf-megahit` packages [MEGAHIT](https://github.com/voutcn/megahit) for TAFFISH.
+The tool assembles short reads into contigs without a reference database.
 
-This app packages upstream MEGAHIT `1.2.9` as a command-mode TAFFISH tool. The
-upstream command reports `MEGAHIT v1.2.9` with `megahit --version`.
+| Package | Value |
+| --- | --- |
+| Name / kind | `megahit` / `tool` |
+| Command / package version | `taf-megahit` / `1.2.10-r1` |
+| Upstream | [1.2.10](https://github.com/voutcn/megahit/releases/tag/1.2.10), runtime string `MEGAHIT r20261126` |
+| Image | `ghcr.io/taffish/megahit:1.2.10-r1` |
+| Platforms | `linux/amd64`, `linux/arm64` |
+| Licenses | Apache-2.0 packaging; GPL-3.0-or-later MEGAHIT and driver changes |
 
-## Installation
+## Check your installation
 
-Install from the public TAFFISH Hub index:
-
-```sh
-taf update
-taf install megahit
-```
-
-Install the exact release:
-
-```sh
-taf install megahit 1.2.9-r1
-```
-
-For local testing before the app is published to the public index:
-
-```sh
-taf install --from .
-```
-
-## Usage
-
-Show TAFFISH app help:
+Start in a writable working directory. Pick a **new** output name.
 
 ```sh
 taf-megahit --help
-```
-
-Show the TAFFISH package version:
-
-```sh
 taf-megahit --version
-```
-
-Show upstream MEGAHIT help and version:
-
-```sh
-taf-megahit -- -h
-taf-megahit -- --version
-taf-megahit megahit -h
+taf-megahit -- --help
 taf-megahit megahit --version
+taf-megahit --test -t 1 --keep-tmp-files --tmp-dir /tmp -o check
+taf-megahit megahit_toolkit readstat < check/final.contigs.fa
 ```
 
-Assemble paired-end reads:
+The first two commands read wrapper information. The next two reach
+MEGAHIT. The package version and the program's date label differ because
+the upstream tags `1.2.10` and `r20261126` point to the same commit.
+The last command needs a nonempty input stream; an empty stream can print
+zero records and meaningless length statistics despite returning success.
+
+The test uses only the small examples shipped by upstream. Without
+`--keep-tmp-files`, a successful test removes its own new output directory.
+Scratch files inside the container need not survive exit, even with that flag.
+Never use a project directory as test output.
+
+## Files and command mode
+
+MEGAHIT accepts FASTA or FASTQ files, optionally compressed with gzip
+(`.gz`) or bzip2 (`.bz2`). The examples use different output folders.
 
 ```sh
-taf-megahit -1 sample_R1.fq.gz -2 sample_R2.fq.gz -o megahit_out -t 16
+taf-megahit -1 left.fq -2 right.fq -o paired -t 2
+taf-megahit --12 interleaved.fq -o interleaved -t 2
+taf-megahit -r reads.fa -o single -t 2
 ```
 
-Assemble interleaved paired-end reads:
+- Paired files must have matching counts and record order. Do not rely on
+  the program to verify mate names or reject a truncated second file.
+  Interleaved files alternate mates and require an even record count.
+- Use simple paths, including the full working path. Avoid whitespace,
+  commas and shell punctuation in input and scratch paths. Upstream uses
+  whitespace-separated file lists and pipes for compressed data. The final
+  merge accepts spaces, but that does not change the earlier input reader.
+  For a spaced output name, supply a separate, simple writable parent with
+  `--tmp-dir` and check that the wrapper passes the name as one argument.
+- Compressed inputs and the bundled test need named pipes (FIFOs). Some
+  shared mounts, including the tested macOS Podman share, allow ordinary
+  writes but refuse `mkfifo`. Use plain inputs or set `--tmp-dir` to a
+  writable Linux filesystem with FIFO support and sufficient space. For a
+  small check, `--tmp-dir /tmp` works, but container scratch can disappear
+  on exit. For recovery, choose persistent scratch accessible at the same
+  path. Change to a fresh output name after a failed attempt.
+- `-t` selects workers. An omitted count or zero uses the processors
+  detected inside the container. Check the allocation first. The memory
+  option is a fraction only strictly between zero and one; **1 means one
+  byte**, not 100%. Detected host memory can exceed a container limit.
+- Options go to the default driver. A leading program name selects command
+  mode. Use `taf-megahit megahit --help` for native help. A leading `--`
+  also forwards option-like words at runtime; a `--compile` preview can
+  retain the separator. Do not execute a preview as a substitute for the wrapper.
+
+The [bundled interface](docs/interface.cwl) describes common layouts, the
+retained test, selected toolkit operations, help, preview and version queries.
+It covers only part of the CLI. Use native help for mixed libraries, repeated
+inputs and advanced options. The form does not collect arbitrary output
+directories for you.
+
+## Output and recovery
+
+| Location inside the output folder | What to check |
+| --- | --- |
+| `final.contigs.fa` | Default final result. It can be empty if no records qualify. An explicit prefix changes the filename to `PREFIX.contigs.fa`. |
+| `log` or `PREFIX.log` | Progress, diagnostics and the final summary. Compare this with the actual file. |
+| `options.json`, `checkpoints.txt`, `done` | Saved settings, stage markers and the completion marker. None is a checksum of the final result. |
+| `intermediate_contigs/` | Round-specific files. For FASTG, choose an actual nonempty `kN.contigs.fa` and use its own N, not the last configured value. |
+
+For example, if the test produced a nonempty round 59 file, this writes
+FASTG to standard output:
 
 ```sh
-taf-megahit --12 interleaved.fq.gz -o megahit_out -t 16
+taf-megahit megahit_toolkit contig2fastg 59 check/intermediate_contigs/k59.contigs.fa
 ```
 
-Assemble single-end reads:
+Use `taf-megahit --continue -o interrupted` only for an interrupted
+**non-test** job that you own, with the original inputs, paths, scratch
+files and settings intact. Missing settings can make the driver fall back
+to normal mode. A recorded checkpoint can skip work even if a result was
+later removed. A failed job can leave partial files. Check its log before
+starting again in a fresh directory. Avoid `--force`: old intermediate
+files can contaminate a later result.
 
-```sh
-taf-megahit -r reads.fq.gz -o megahit_out -t 16
-```
+## What changed in this build
 
-Combine multiple libraries:
+The [public driver patch](docker/megahit-1.2.10-io.patch) applies to
+`src/megahit` after CMake copies it into the installation. It does not
+change the native cores, algorithms or thresholds.
 
-```sh
-taf-megahit -1 a_R1.fq.gz,b_R1.fq.gz -2 a_R2.fq.gz,b_R2.fq.gz -r se.fq.gz -o megahit_out -t 16
-```
+1. Pass the sorted intermediate file list and the last round file literally,
+   without splitting a shell command at spaces.
+2. Check both merge processes and the output writer. A failed merge must
+   not advance the checkpoint or report successful completion. An empty
+   file is not by itself an I/O error.
+3. Require a new test directory even with `--force`. Reject test resumes,
+   including saved test settings, and check the directory identity before
+   normal test cleanup.
 
-Run the official tiny test dataset:
+## Contents and resources
 
-```sh
-taf-megahit --test -t 1 --keep-tmp-files -o test_out
-```
+The image includes the Python driver, the three MEGAHIT core programs,
+`megahit_toolkit` (linked to the portable core), the upstream toy files,
+Bash, gzip, bzip2, coreutils, Python 3, zlib, OpenMP and C++ runtime libraries.
+It provides no GUI, background service, automatic downloads, database
+manager, model cache or separate downstream analysis tools. Inputs are
+project files. The wrapper uses the caller's UID and GID with Docker and
+Podman (including keep-id for rootless Podman); Apptainer uses the caller
+directly. You do not need to add user flags or shared resource mounts.
 
-Continue an interrupted run:
+[Dockerfile](docker/Dockerfile) builds the [official source archive](https://codeload.github.com/voutcn/megahit/tar.gz/refs/tags/1.2.10)
+at commit `0efc70c0af8d6bdd3b47cd320cb5dba5b251302d`, archive SHA-256
+`9b197166bea1df7b75c755b4864009e7e0b6f7cda958a43ba53f26307c414b00`.
+The former compatibility patches are not used. The Debian base is pinned by
+digest; distribution packages are not a frozen snapshot. The image keeps
+the matching source archive, patch, README, changelog and upstream license in
+`/opt/megahit/share/doc/megahit/`.
 
-```sh
-taf-megahit --continue -o megahit_out
-```
+## Validation
 
-Because this is a command-mode TAFFISH tool, the first non-option argument can
-also be an executable inside the same container:
+Build-time checks cover installation, program startup and script syntax.
+The offline smoke tests check command availability, versions, help, shared
+libraries, the packaged test in a path containing a space and FASTG output.
+Release checks also cover actual wrapper binds, non-root permissions,
+failure propagation and existing-directory protection. These are packaging
+checks, not scientific validation or a performance benchmark.
 
-```sh
-taf-megahit megahit_core dumpversion
-taf-megahit megahit_toolkit readstat < megahit_out/final.contigs.fa
-```
+| Native platform | Packaging checks passed on 2026-12-14 |
+| --- | --- |
+| Linux amd64 (xjp) | Docker and Podman normal and read-only roots, Apptainer read-only SIF, all three real wrappers |
+| Linux arm64 | Docker and Podman normal and read-only roots, both real wrappers |
 
-For the main MEGAHIT command, the concise option-leading form is usually the
-most convenient:
+TAFFISH 0.13.0 checked the interface and generated the wrapper. The arm64
+host used Core 0.13.0. The Linux amd64 runner executed the generated wrapper
+with Core 0.12.0; that is a runtime compatibility check, not a help-v1
+validation by the older Core. The small checks used writable container
+scratch for compressed input on macOS Podman, as described above.
 
-```sh
-taf-megahit -1 sample_R1.fq.gz -2 sample_R2.fq.gz -o megahit_out
-```
+## References
 
-## Outputs
-
-MEGAHIT writes its results under the selected output directory. Common files
-include:
-
-```text
-final.contigs.fa                 final assembled contigs
-log                              run log
-options.json                     normalized run options
-checkpoints.txt                  checkpoint state for --continue
-done                             completion marker
-intermediate_contigs/            intermediate contigs when kept
-tmp/                             temporary files when kept
-```
-
-To convert an intermediate contig file to FASTG, keep temporary files and call
-the packaged toolkit command:
-
-```sh
-taf-megahit --test -t 1 --keep-tmp-files -o test_out
-taf-megahit megahit_toolkit contig2fastg 59 test_out/intermediate_contigs/k59.contigs.fa > k59.fastg
-```
-
-## Package
-
-```text
-name: megahit
-command: taf-megahit
-version: 1.2.9-r1
-kind: tool
-image: ghcr.io/taffish/megahit:1.2.9-r1
-upstream runtime version: MEGAHIT v1.2.9
-```
-
-The TAFFISH app repository is licensed as Apache-2.0. The packaged upstream
-MEGAHIT software is GPL-3.0-or-later; the upstream license is copied into the
-container under `/opt/megahit/share/licenses/megahit/LICENSE` and documented in
-`taffish.toml` as `[upstream].license`.
-
-## Container
-
-The container image is built from `docker/Dockerfile`. It starts from
-`debian:12-slim`, downloads the official upstream `v1.2.9` source archive,
-verifies its SHA256 checksum, applies the MEGAHIT compatibility patches used by
-the Bioconda recipe at commit `2c87038ab21bf28b3f1ae16de89a0520790d631e`, and
-compiles MEGAHIT from source.
-
-The final image includes:
-
-```text
-megahit
-megahit_core
-megahit_core_popcnt
-megahit_core_no_hw_accel
-megahit_toolkit
-python3
-gzip
-bzip2
-zlib/libgomp/libstdc++ runtime libraries
-upstream README, CHANGELOG, LICENSE, and test_data
-```
-
-The image is built and validated for:
-
-```text
-linux/amd64
-linux/arm64
-```
-
-## Boundaries
-
-This app packages MEGAHIT itself and the small upstream test dataset. It does
-not download reads, references, taxonomy databases, binning resources, assembly
-QC tools, or annotation tools. Compose those steps with other TAFFISH apps or
-workflow code as needed.
-
-The public smoke test checks command presence, exact runtime version, help
-surface, dynamic-library linkage, compressed-input support through upstream
-`--test`, a tiny offline assembly path, and `megahit_toolkit contig2fastg`.
-It does not validate biological assembly quality on real metagenomes or large
-single-genome datasets.
-
-## Upstream
-
-- Source: <https://github.com/voutcn/megahit>
-- Documentation: <https://github.com/voutcn/megahit/wiki>
-- Release: <https://github.com/voutcn/megahit/releases/tag/v1.2.9>
-- Download: <https://github.com/voutcn/megahit/archive/refs/tags/v1.2.9.tar.gz>
-- License: GPL-3.0-or-later
-- Citation: Li et al. 2015; Li et al. 2016
-- DOI: `10.1093/bioinformatics/btv033`
-- DOI: `10.1016/j.ymeth.2016.02.020`
-- PMID: `25609793`
+See the [upstream manual](https://github.com/voutcn/megahit/wiki) and the
+MEGAHIT papers by Li et al. [2015](https://doi.org/10.1093/bioinformatics/btv033)
+and [2016](https://doi.org/10.1016/j.ymeth.2016.02.020).

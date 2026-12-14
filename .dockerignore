@@ -1,0 +1,5 @@
+**
+!docker/
+!docker/Dockerfile
+!docker/megahit-1.2.10-io.patch
+!docker/smoke.py

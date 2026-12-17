@@ -6,9 +6,9 @@ The tool assembles short reads into contigs without a reference database.
 | Package | Value |
 | --- | --- |
 | Name / kind | `megahit` / `tool` |
-| Command / package version | `taf-megahit` / `1.2.10-r1` |
+| Command / package version | `taf-megahit` / `1.2.10-r2` |
 | Upstream | [1.2.10](https://github.com/voutcn/megahit/releases/tag/1.2.10), runtime string `MEGAHIT r20261126` |
-| Image | `ghcr.io/taffish/megahit:1.2.10-r1` |
+| Image | `ghcr.io/taffish/megahit:1.2.10-r2` |
 | Platforms | `linux/amd64`, `linux/arm64` |
 | Licenses | Apache-2.0 packaging; GPL-3.0-or-later MEGAHIT and driver changes |
 
@@ -72,8 +72,9 @@ taf-megahit -r reads.fa -o single -t 2
   also forwards option-like words at runtime; a `--compile` preview can
   retain the separator. Do not execute a preview as a substitute for the wrapper.
 
-The [bundled interface](docs/interface.cwl) describes common layouts, the
-retained test, selected toolkit operations, help, preview and version queries.
+The [bundled interface](docs/interface.cwl) describes common layouts,
+in-place recovery, retained and disposable tests, selected toolkit
+operations, help, preview and version queries.
 It covers only part of the CLI. Use native help for mixed libraries, repeated
 inputs and advanced options. The form does not collect arbitrary output
 directories for you.
@@ -94,15 +95,41 @@ FASTG to standard output:
 taf-megahit megahit_toolkit contig2fastg 59 check/intermediate_contigs/k59.contigs.fa
 ```
 
-Use `taf-megahit --continue -o interrupted` only for an interrupted
-**non-test** job that you own, with the original inputs, paths, scratch
-files and settings intact. Missing settings can make the driver fall back
-to normal mode. A recorded checkpoint can skip work even if a result was
-later removed. A failed job can leave partial files. Check its log before
-starting again in a fresh directory. Avoid `--force`: old intermediate
-files can contaminate a later result.
+### Resume an interrupted job
 
-## What changed in this build
+Use this only for your own **interrupted, non-test job**. Make sure the
+old process has stopped. Back up the original directory and scratch files
+before proceeding. Never resume an untrusted, completed or copied job.
+
+1. Check `options.json`, `checkpoints.txt` and the log. Confirm that the
+   saved paths still point to your original inputs, output, intermediates
+   and persistent scratch space. Use the same build, working directory
+   and mounts. A staged copy cannot redirect the saved paths.
+2. Run `taf-megahit --continue -o interrupted` once, replacing
+   `interrupted` with that existing directory. The explicit equivalent is
+   `taf-megahit megahit --continue -o interrupted`. Choose one form.
+   Supply only the directory. The driver reloads the saved options.
+3. Look for `Continue mode activated` on standard error. Check which stages
+   the log says were skipped, then inspect the actual result file and
+   completion markers. A skipped stage can leave a missing file even
+   after exit 0. An empty file and a missing file mean different things.
+
+Recovery updates the existing run in place. It can append to the log and
+checkpoints, overwrite settings and results, and remove the saved scratch
+directory unless the original job kept temporary files. Writes and cleanup
+can reach outside the directory named by `-o`.
+
+If `options.json` is missing, the driver switches to normal mode. It
+refuses an existing directory, but a misspelled path can create a new
+directory, an empty result and a `done` file with exit code 0. No recovery
+took place. Without usable checkpoints the driver can repeat work. If state is incomplete, preserve the evidence and start a new job
+in a fresh directory. Avoid `--force` because old intermediates may remain.
+
+## Packaging changes
+
+Revision 2 adds both resume forms and a disposable test to the English
+help-v1 interface. The executable, I/O patch and build recipe are
+unchanged from revision 1.
 
 The [public driver patch](docker/megahit-1.2.10-io.patch) applies to
 `src/megahit` after CMake copies it into the installation. It does not
@@ -145,7 +172,7 @@ Release checks also cover actual wrapper binds, non-root permissions,
 failure propagation and existing-directory protection. These are packaging
 checks, not scientific validation or a performance benchmark.
 
-| Native platform | Packaging checks passed on 2026-12-14 |
+| Native platform | Packaging checks on 2026-12-17 |
 | --- | --- |
 | Linux amd64 (xjp) | Docker and Podman normal and read-only roots, Apptainer read-only SIF, all three real wrappers |
 | Linux arm64 | Docker and Podman normal and read-only roots, both real wrappers |

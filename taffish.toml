@@ -2,7 +2,7 @@
 name = "megahit"
 kind = "tool"
 version = "1.2.10"
-release = 1
+release = 2
 license = "Apache-2.0"
 main = "src/main.taf"
 
@@ -17,7 +17,7 @@ pipe = true
 command_mode = true
 
 [container]
-image = "ghcr.io/taffish/megahit:1.2.10-r1"
+image = "ghcr.io/taffish/megahit:1.2.10-r2"
 dockerfile = "docker/Dockerfile"
 build_platforms = "linux/amd64,linux/arm64"
 
